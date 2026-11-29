@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MójRoblox</title>
+<style>
+:root{--bg:#f4f5f7;--fg:#16181d;--card:#fff;--ac:#e2231a;--mu:#6b7280;--bd:#d9dce2;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15171c;--fg:#eef0f4;--card:#22252c;--mu:#9aa1ad;--bd:#343841}}
+:root[data-theme="dark"]{--bg:#15171c;--fg:#eef0f4;--card:#22252c;--mu:#9aa1ad;--bd:#343841}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:15px system-ui,-apple-system,Segoe UI,sans-serif}
+[hidden]{display:none!important}
+*{box-sizing:border-box}
+.view{min-height:100%}
+#auth{display:flex;align-items:center;justify-content:center;padding:16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:10px}
+#auth .card{width:min(340px,100%)}
+h1{margin:0;color:var(--ac);font-size:28px}
+input,select{background:var(--bg);color:var(--fg);border:1px solid var(--bd);border-radius:8px;padding:9px;font:inherit;min-width:0}
+button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:9px 14px;font:inherit;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--fg);border:1px solid var(--bd)}
+button.on{outline:3px solid var(--fg)}
+a{color:var(--ac);cursor:pointer;font-size:13px}
+#err{color:var(--ac);margin:0;min-height:1em;font-size:13px}
+header{display:flex;gap:10px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--bd);flex-wrap:wrap}
+header b{color:var(--ac);font-size:20px;margin-right:auto}
+main{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px;padding:16px}
+.th{height:90px;border-radius:8px;background:linear-gradient(135deg,#7bc96f,#9fd3ff)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+small,.mu{color:var(--mu)}
+.mu{padding:0 16px 16px;font-size:13px}
+#stage{position:fixed;inset:0}
+#cv{width:100%;height:100%;display:block;touch-action:none}
+.bar{position:absolute;top:calc(env(safe-area-inset-top,0px) + 8px);left:8px;right:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.bar input[type=color]{padding:0;width:40px;height:36px}
+.bar span{background:#0008;color:#fff;padding:6px 10px;border-radius:8px;font-size:13px}
+.tip{position:absolute;bottom:calc(env(safe-area-inset-bottom,0px) + 8px);left:8px;background:#0008;color:#fff;padding:6px 10px;border-radius:8px;font-size:12px}
+</style></head>
+<body>
+<div id="auth" class="view"><div class="card"><h1>MójRoblox</h1>
+<input id="u" placeholder="Nick" autocomplete="username"><input id="p" type="password" placeholder="Hasło" autocomplete="current-password">
+<button id="go">Zaloguj</button><a id="sw">Nie masz konta? Zarejestruj się</a><p id="err"></p></div></div>
+<div id="home" class="view" hidden>
+<header><b>MójRoblox</b><span id="me"></span><button id="new">+ Studio</button><button id="out" class="ghost">Wyloguj</button></header>
+<main id="list"></main>
+<p class="mu">Prototyp: konta są zapisane w tej przeglądarce, a serwery łączą karty tej samej przeglądarki. Prawdziwy multiplayer wymaga backendu (np. Supabase).</p></div>
+<div id="stage" hidden><canvas id="cv"></canvas><div id="hud"></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=s=>document.querySelector(s),T=THREE;
+const mem={};
+const ls={get(k,d){try{const v=localStorage.getItem(k);if(v!==null)return JSON.parse(v)}catch(e){}return k in mem?mem[k]:d},set(k,v){mem[k]=v;try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function sha(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+let user=null,mode=null,reg=false;
+function show(v){['auth','home','stage'].forEach(i=>$('#'+i).hidden=i!==v)}
+function err(m){$('#err').textContent=m}
+
+/* ---- konta ---- */
+$('#sw').onclick=()=>{reg=!reg;$('#go').textContent=reg?'Zarejestruj':'Zaloguj';$('#sw').textContent=reg?'Masz konto? Zaloguj się':'Nie masz konta? Zarejestruj się';err('')};
+$('#go').onclick=async()=>{
+ const n=$('#u').value.trim(),p=$('#p').value;
+ if(n.length<3||p.length<4)return err('Nick min. 3 znaki, hasło min. 4');
+ const us=ls.get('rb_users',{}),h=await sha(n+':'+p);
+ if(reg){if(Object.hasOwn(us,n))return err('Nick zajęty');us[n]=h;ls.set('rb_users',us)}
+ else if(!Object.hasOwn(us,n)||us[n]!==h)return err('Zły nick lub hasło');
+ user=n;ls.set('rb_session',n);home()};
+$('#out').onclick=()=>{user=null;ls.set('rb_session','');show('auth')};
+
+/* ---- gry ---- */
+function demo(){const b=[];for(let x=-5;x<=6;x++)for(let z=-5;z<=6;z++)b.push([x,0,z,(x+z)%2?'#d9d2c0':'#b8c4d6']);
+ for(let i=1;i<=5;i++)for(let y=1;y<=i;y++)for(let z=-3;z<=-2;z++)b.push([i-1,y,z,'#e2231a']);
+ return{id:'demo',name:'Wyspa startowa',author:'MójRoblox',blocks:b}}
+const games=()=>[demo(),...ls.get('rb_games',[])];
+function home(){stop();show('home');$('#me').textContent='👤 '+user;
+ $('#list').innerHTML=games().map(g=>`<div class="card"><div class="th"></div><b>${esc(g.name)}</b><small>autor: ${esc(g.author)} · bloków: ${g.blocks.length}</small>
+ <div class="row"><select id="s${g.id}"><option>1</option><option>2</option><option>3</option></select><button data-p="${g.id}">Graj</button>${g.author===user?`<button class="ghost" data-e="${g.id}">Edytuj</button>`:''}</div></div>`).join('')}
+$('#list').onclick=e=>{const p=e.target.dataset.p,ed=e.target.dataset.e;
+ if(p)startPlay(games().find(g=>g.id===p),$('#s'+p).value);
+ if(ed)startStudio(games().find(g=>g.id===ed))};
+$('#new').onclick=()=>startStudio(null);
+
+/* ---- 3D ---- */
+let R,scene,cam,ground,grid,yaw=.8,pitch=.6,dist=18,tgt=new T.Vector3();
+const BG=new T.BoxGeometry(1,1,1),mats={},blocks=new Map(),bg=new T.Group(),keys={};
+const mat=c=>mats[c]||(mats[c]=new T.MeshLambertMaterial({color:c}));
+function put(x,y,z,c){const k=x+','+y+','+z,o=blocks.get(k);if(o){o.mesh.material=mat(c);o.c=c;return}
+ const m=new T.Mesh(BG,mat(c));m.position.set(x+.5,y+.5,z+.5);bg.add(m);blocks.set(k,{mesh:m,c,x,y,z})}
+function del(k){const b=blocks.get(k);if(b){bg.remove(b.mesh);blocks.delete(k)}}
+function loadG(g){[...blocks.keys()].forEach(del);g.blocks.forEach(b=>put(b[0],b[1],b[2],b[3]))}
+function rs(){R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
+function init3(){if(R)return;
+ R=new T.WebGLRenderer({canvas:$('#cv'),antialias:true});scene=new T.Scene();scene.background=new T.Color(0x9fd3ff);
+ cam=new T.PerspectiveCamera(60,1,.1,200);scene.add(new T.HemisphereLight(0xffffff,0x667788,.9));
+ const d=new T.DirectionalLight(0xffffff,.6);d.position.set(5,12,8);scene.add(d);
+ ground=new T.Mesh(new T.PlaneGeometry(60,60),new T.MeshLambertMaterial({color:0x7bc96f}));ground.rotation.x=-Math.PI/2;scene.add(ground);
+ grid=new T.GridHelper(60,60,0x000000,0x000000);grid.position.y=.01;grid.material.transparent=true;grid.material.opacity=.15;scene.add(grid);
+ scene.add(bg);addEventListener('resize',rs);rs();loop()}
+function avatar(n){let h=0;for(const ch of n)h=(h*31+ch.charCodeAt(0))%360;
+ const g=new T.Group(),bx=(w,hh,d,c,y)=>{const m=new T.Mesh(new T.BoxGeometry(w,hh,d),new T.MeshLambertMaterial({color:c}));m.position.y=y;g.add(m)};
+ bx(.6,.5,.4,0x333a4a,.25);bx(.6,.8,.4,new T.Color('hsl('+h+',70%,50%)'),.9);bx(.45,.45,.45,0xffd9a0,1.55);return g}
+
+/* ---- sterowanie ---- */
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;keys[e.key.toLowerCase()]=true;if(e.key===' ')e.preventDefault()});
+addEventListener('keyup',e=>{keys[e.key.toLowerCase()]=false});
+let pd=null;const cv=$('#cv');
+cv.onpointerdown=e=>{pd={x:e.clientX,y:e.clientY,m:0}};
+cv.onpointermove=e=>{if(!pd)return;const dx=e.clientX-pd.x,dy=e.clientY-pd.y;pd.m+=Math.abs(dx)+Math.abs(dy);pd.x=e.clientX;pd.y=e.clientY;
+ yaw-=dx*.008;pitch=Math.max(.1,Math.min(1.4,pitch+dy*.006))};
+cv.onpointerup=e=>{if(pd&&pd.m<6&&mode==='studio')click(e);pd=null};
+cv.onwheel=e=>{dist=Math.max(4,Math.min(50,dist+e.deltaY*.02))};
+
+/* ---- studio ---- */
+let sg=null,tool='add';
+function startStudio(g){stop();init3();sg=g;loadG(g||{blocks:[]});mode='studio';yaw=.8;pitch=.6;dist=18;tgt.set(0,0,0);grid.visible=true;show('stage');
+ $('#hud').innerHTML=`<div class="bar"><button id="t1" class="on">Buduj</button><button id="t2" class="ghost">Usuń</button><input type="color" id="col" value="#e2231a"><input id="gn" placeholder="Nazwa gry" value="${esc(g?g.name:'')}"><button id="pub">Opublikuj</button><button id="ex" class="ghost">Wyjdź</button></div><div class="tip">Klik – stawiaj/usuwaj · przeciągnij – obrót · kółko – zoom · WASD – ruch</div>`;
+ tool='add';$('#t1').onclick=()=>{tool='add';$('#t1').className='on';$('#t2').className='ghost'};
+ $('#t2').onclick=()=>{tool='del';$('#t2').className='on';$('#t1').className='ghost'};
+ $('#ex').onclick=home;
+ $('#pub').onclick=()=>{const name=$('#gn').value.trim()||'Bez nazwy',arr=ls.get('rb_games',[]);
+  const ng={id:g&&g.id!=='demo'?g.id:'g'+Date.now(),name,author:user,blocks:[...blocks.values()].map(b=>[b.x,b.y,b.z,b.c])};
+  const i=arr.findIndex(x=>x.id===ng.id);if(i<0)arr.push(ng);else arr[i]=ng;ls.set('rb_games',arr);sg=ng;home()}}
+function click(e){const ray=new T.Raycaster();ray.setFromCamera(new T.Vector2(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1),cam);
+ const h=ray.intersectObjects([ground,...bg.children])[0];if(!h)return;
+ const p=h.point;
+ if(tool==='del'||e.shiftKey){if(h.object!==ground)del(Math.floor(h.object.position.x)+','+Math.floor(h.object.position.y)+','+Math.floor(h.object.position.z));return}
+ const n=h.face.normal.clone().transformDirection(h.object.matrixWorld),
+  x=Math.floor(p.x+n.x*.5),y=Math.floor(p.y+n.y*.5),z=Math.floor(p.z+n.z*.5);
+ if(Math.abs(x)<30&&Math.abs(z)<30&&y>=0&&y<30)put(x,y,z,$('#col').value)}
+
+/* ---- gra + serwery ---- */
+let me,ch=null,pid='',others={},vel=0,ground_=false,pos=new T.Vector3(.5,25,.5),face=0,sendT=0,srv='1';
+const solid=(x,y,z)=>blocks.has(Math.floor(x)+','+Math.floor(y)+','+Math.floor(z));
+const hit=(px,py,pz)=>{const r=.3;for(const a of[-r,r])for(const b of[-r,r])for(const h of[.1,.9,1.7])if(solid(px+a,py+h,pz+b))return true;return false};
+function startPlay(g,s){stop();init3();loadG(g);mode='play';srv=s;grid.visible=false;show('stage');
+ pos.set(.5,25,.5);vel=0;me=avatar(user);scene.add(me);
+ pid=Math.random().toString(36).slice(2);others={};
+ try{ch=new BroadcastChannel('rb-'+g.id+'-'+s);ch.onmessage=e=>{const m=e.data;if(!m||m.id===pid)return;
+  if(m.bye){drop(m.id);return}
+  let o=others[m.id];if(!o){o=others[m.id]={mesh:avatar(m.n),n:m.n};scene.add(o.mesh)}
+  o.t=performance.now();o.mesh.position.set(m.x,m.y,m.z);o.mesh.rotation.y=m.r}}catch(e){ch=null}
+ $('#hud').innerHTML=`<div class="bar"><button id="ex" class="ghost">Wyjdź</button><span id="pl"></span></div><div class="tip">WASD – ruch · Spacja – skok · przeciągnij lub Q/E – kamera</div>`;
+ $('#ex').onclick=home}
+function drop(id){const o=others[id];if(o){scene.remove(o.mesh);delete others[id]}}
+function stop(){if(ch){try{ch.postMessage({id:pid,bye:1});ch.close()}catch(e){}ch=null}
+ Object.keys(others).forEach(drop);if(me){scene.remove(me);me=null}mode=null}
+addEventListener('pagehide',()=>{if(ch)try{ch.postMessage({id:pid,bye:1})}catch(e){}});
+function stepPlay(dt){
+ if(keys.q||keys.arrowleft)yaw+=1.8*dt;if(keys.e||keys.arrowright)yaw-=1.8*dt;
+ const f=(keys.w||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),s=(keys.d?1:0)-(keys.a?1:0);
+ const sn=Math.sin(yaw),cs=Math.cos(yaw);let dx=-sn*f+cs*s,dz=-cs*f-sn*s;const l=Math.hypot(dx,dz);
+ if(l>0){dx=dx/l*5*dt;dz=dz/l*5*dt;face=Math.atan2(dx,dz);
+  if(!hit(pos.x+dx,pos.y,pos.z))pos.x+=dx;if(!hit(pos.x,pos.y,pos.z+dz))pos.z+=dz;
+  pos.x=Math.max(-29,Math.min(29,pos.x));pos.z=Math.max(-29,Math.min(29,pos.z))}
+ if(keys[' ']&&ground_){vel=9;ground_=false}
+ vel-=25*dt;const ny=pos.y+vel*dt;
+ if(vel<=0){const r=.28;let land=false;for(const a of[-r,r])for(const b of[-r,r])if(solid(pos.x+a,ny,pos.z+b))land=true;
+  if(land){pos.y=Math.floor(ny)+1;vel=0;ground_=true}else{pos.y=ny;ground_=false}}
+ else{if(solid(pos.x,ny+1.8,pos.z))vel=0;else pos.y=ny;ground_=false}
+ if(pos.y<=0){pos.y=0;vel=0;ground_=true}
+ me.position.copy(pos);me.rotation.y=face;
+ cam.position.set(pos.x+sn*Math.cos(pitch)*7,pos.y+1.5+Math.sin(pitch)*7,pos.z+cs*Math.cos(pitch)*7);cam.lookAt(pos.x,pos.y+1.2,pos.z);
+ const now=performance.now();sendT+=dt;
+ if(sendT>.1&&ch){sendT=0;ch.postMessage({id:pid,n:user,x:pos.x,y:pos.y,z:pos.z,r:face})}
+ for(const id in others)if(now-others[id].t>2000)drop(id);
+ const pl=$('#pl');if(pl)pl.textContent='Serwer '+srv+' · online: '+[user,...Object.values(others).map(o=>o.n)].join(', ')}
+
+/* ---- pętla ---- */
+let last=performance.now();
+function loop(){requestAnimationFrame(loop);const n=performance.now(),dt=Math.min(.05,(n-last)/1000);last=n;
+ if(mode==='studio'){const sp=12*dt,sn=Math.sin(yaw),cs=Math.cos(yaw);
+  if(keys.w){tgt.x-=sn*sp;tgt.z-=cs*sp}if(keys.s){tgt.x+=sn*sp;tgt.z+=cs*sp}
+  if(keys.a){tgt.x-=cs*sp;tgt.z+=sn*sp}if(keys.d){tgt.x+=cs*sp;tgt.z-=sn*sp}
+  cam.position.set(tgt.x+sn*Math.cos(pitch)*dist,tgt.y+Math.sin(pitch)*dist,tgt.z+cs*Math.cos(pitch)*dist);cam.lookAt(tgt)}
+ else if(mode==='play')stepPlay(dt);
+ if(mode)R.render(scene,cam)}
+
+/* ---- start ---- */
+const sess=ls.get('rb_session','');if(sess){user=sess;home()}else show('auth');
+</script>
+</body></html>
