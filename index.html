@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="pl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>MójRoblox</title>
+<title>Poblox</title>
 <style>
 :root{--bg:#f4f5f7;--fg:#16181d;--card:#fff;--ac:#e2231a;--mu:#6b7280;--bd:#d9dce2;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15171c;--fg:#eef0f4;--card:#22252c;--mu:#9aa1ad;--bd:#343841}}
@@ -34,6 +34,12 @@ small,.mu{color:var(--mu)}
 .bar input[type=color]{padding:0;width:40px;height:36px}
 .bar span{background:#0008;color:#fff;padding:6px 10px;border-radius:8px;font-size:13px}
 .tip{position:absolute;bottom:calc(env(safe-area-inset-bottom,0px) + 8px);left:8px;background:#0008;color:#fff;padding:6px 10px;border-radius:8px;font-size:12px}
+.chat{position:absolute;right:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 8px);width:min(260px,60vw);display:flex;flex-direction:column;gap:4px}
+#log{max-height:120px;overflow:hidden;font-size:12px;color:#fff;text-shadow:0 1px 2px #000;display:flex;flex-direction:column;justify-content:flex-end}
+.pad{display:none;position:absolute;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 44px);grid-template-columns:repeat(3,52px);gap:4px}
+.pad button{height:52px;padding:0;background:#0007;font-size:20px;touch-action:none}
+@media (pointer:coarse){.pad{display:grid}}
+.sw{border:2px solid var(--bd)!important}
 </style></head>
 <body>
 <div id="auth" class="view"><div class="card"><h1>MójRoblox</h1>
@@ -46,8 +52,13 @@ small,.mu{color:var(--mu)}
 <div id="stage" hidden><canvas id="cv"></canvas><div id="hud"></div></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
 const $=s=>document.querySelector(s),T=THREE;
+const SB_URL='https://thyrogcwimjtpurvllng.supabase.co',SB_KEY='sb_publishable_c3ACKaNTuw0ukr5_mT3jkA_BRhCW4jy';
+const SB=SB_KEY&&window.supabase?supabase.createClient(SB_URL,SB_KEY):null,CLOUD=!!SB;
+function mkch(name,onmsg){if(CLOUD){const c=SB.channel(name,{config:{broadcast:{self:false}}});c.on('broadcast',{event:'m'},p=>onmsg(p.payload)).subscribe();return{postMessage:m=>c.send({type:'broadcast',event:'m',payload:m}),close:()=>SB.removeChannel(c)}}
+ const b=new BroadcastChannel(name);b.onmessage=e=>onmsg(e.data);return b}
 const mem={};
 const ls={get(k,d){try{const v=localStorage.getItem(k);if(v!==null)return JSON.parse(v)}catch(e){}return k in mem?mem[k]:d},set(k,v){mem[k]=v;try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -61,21 +72,31 @@ $('#sw').onclick=()=>{reg=!reg;$('#go').textContent=reg?'Zarejestruj':'Zaloguj';
 $('#go').onclick=async()=>{
  const n=$('#u').value.trim(),p=$('#p').value;
  if(n.length<3||p.length<4)return err('Nick min. 3 znaki, hasło min. 4');
+ if(CLOUD){if(!/^[a-z0-9_]{3,20}$/i.test(n))return err('Nick: 3–20 znaków, litery, cyfry, _');if(p.length<6)return err('Hasło min. 6 znaków');
+  const em=n.toLowerCase()+'@poblox.game',r=reg?await SB.auth.signUp({email:em,password:p,options:{data:{nick:n}}}):await SB.auth.signInWithPassword({email:em,password:p});
+  if(r.error)return err(r.error.message==='Invalid login credentials'?'Zły nick lub hasło':r.error.message);
+  if(!r.data.session)return err('Wyłącz „Confirm email” w Supabase (Authentication → Sign In / Providers → Email)');
+  user=r.data.user.user_metadata.nick||n;return home()}
  const us=ls.get('rb_users',{}),h=await sha(n+':'+p);
  if(reg){if(Object.hasOwn(us,n))return err('Nick zajęty');us[n]=h;ls.set('rb_users',us)}
  else if(!Object.hasOwn(us,n)||us[n]!==h)return err('Zły nick lub hasło');
  user=n;ls.set('rb_session',n);home()};
-$('#out').onclick=()=>{user=null;ls.set('rb_session','');show('auth')};
+$('#out').onclick=()=>{if(CLOUD)SB.auth.signOut();user=null;ls.set('rb_session','');show('auth')};
 
 /* ---- gry ---- */
 function demo(){const b=[];for(let x=-5;x<=6;x++)for(let z=-5;z<=6;z++)b.push([x,0,z,(x+z)%2?'#d9d2c0':'#b8c4d6']);
  for(let i=1;i<=5;i++)for(let y=1;y<=i;y++)for(let z=-3;z<=-2;z++)b.push([i-1,y,z,'#e2231a']);
  return{id:'demo',name:'Wyspa startowa',author:'MójRoblox',blocks:b}}
-const games=()=>[demo(),...ls.get('rb_games',[])];
-function home(){stop();show('home');$('#me').textContent='👤 '+user;
- $('#list').innerHTML=games().map(g=>`<div class="card"><div class="th"></div><b>${esc(g.name)}</b><small>autor: ${esc(g.author)} · bloków: ${g.blocks.length}</small>
- <div class="row"><select id="s${g.id}"><option>1</option><option>2</option><option>3</option></select><button data-p="${g.id}">Graj</button>${g.author===user?`<button class="ghost" data-e="${g.id}">Edytuj</button>`:''}</div></div>`).join('')}
-$('#list').onclick=e=>{const p=e.target.dataset.p,ed=e.target.dataset.e;
+let gc=[demo()];const games=()=>gc;
+async function loadGames(){let a=ls.get('rb_games',[]);
+ if(CLOUD){const{data}=await SB.from('games').select('id,name,author_id,author_name,blocks').order('created_at',{ascending:false});if(data)a=data.map(r=>({id:r.id,name:r.name,author:r.author_name,uid:r.author_id,blocks:r.blocks}))}
+ gc=[demo(),...a]}
+const thumb=g=>{const c=g.blocks[g.blocks.length-1];return 'linear-gradient(135deg,'+(c?c[3]:'#7bc96f')+',#9fd3ff)'};
+async function home(){stop();show('home');$('#me').textContent='👤 '+user;await loadGames();
+ $('#list').innerHTML=games().map(g=>`<div class="card"><div class="th" style="background:${thumb(g)}"></div><b>${esc(g.name)}</b><small>autor: ${esc(g.author)} · bloków: ${g.blocks.length}</small>
+ <div class="row"><select id="s${g.id}"><option>1</option><option>2</option><option>3</option></select><button data-p="${g.id}">Graj</button>${g.author===user?`<button class="ghost" data-e="${g.id}">Edytuj</button><button class="ghost" data-d="${g.id}">Usuń</button>`:''}</div></div>`).join('')}
+$('#list').onclick=async e=>{const p=e.target.dataset.p,ed=e.target.dataset.e,dl=e.target.dataset.d;
+ if(dl){if(confirm('Usunąć grę?')){if(CLOUD)await SB.from('games').delete().eq('id',dl);else ls.set('rb_games',ls.get('rb_games',[]).filter(g=>g.id!==dl));home()}return}
  if(p)startPlay(games().find(g=>g.id===p),$('#s'+p).value);
  if(ed)startStudio(games().find(g=>g.id===ed))};
 $('#new').onclick=()=>startStudio(null);
@@ -90,7 +111,7 @@ function del(k){const b=blocks.get(k);if(b){bg.remove(b.mesh);blocks.delete(k)}}
 function loadG(g){[...blocks.keys()].forEach(del);g.blocks.forEach(b=>put(b[0],b[1],b[2],b[3]))}
 function rs(){R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
 function init3(){if(R)return;
- R=new T.WebGLRenderer({canvas:$('#cv'),antialias:true});scene=new T.Scene();scene.background=new T.Color(0x9fd3ff);
+ R=new T.WebGLRenderer({canvas:$('#cv'),antialias:true});scene=new T.Scene();scene.background=new T.Color(0x9fd3ff);scene.fog=new T.Fog(0x9fd3ff,40,110);
  cam=new T.PerspectiveCamera(60,1,.1,200);scene.add(new T.HemisphereLight(0xffffff,0x667788,.9));
  const d=new T.DirectionalLight(0xffffff,.6);d.position.set(5,12,8);scene.add(d);
  ground=new T.Mesh(new T.PlaneGeometry(60,60),new T.MeshLambertMaterial({color:0x7bc96f}));ground.rotation.x=-Math.PI/2;scene.add(ground);
@@ -98,10 +119,12 @@ function init3(){if(R)return;
  scene.add(bg);addEventListener('resize',rs);rs();loop()}
 function avatar(n){let h=0;for(const ch of n)h=(h*31+ch.charCodeAt(0))%360;
  const g=new T.Group(),bx=(w,hh,d,c,y)=>{const m=new T.Mesh(new T.BoxGeometry(w,hh,d),new T.MeshLambertMaterial({color:c}));m.position.y=y;g.add(m)};
- bx(.6,.5,.4,0x333a4a,.25);bx(.6,.8,.4,new T.Color('hsl('+h+',70%,50%)'),.9);bx(.45,.45,.45,0xffd9a0,1.55);return g}
+ bx(.6,.5,.4,0x333a4a,.25);bx(.6,.8,.4,new T.Color('hsl('+h+',70%,50%)'),.9);bx(.45,.45,.45,0xffd9a0,1.55);
+ const c=document.createElement('canvas');c.width=256;c.height=64;const x=c.getContext('2d');x.font='bold 34px sans-serif';x.textAlign='center';x.fillStyle='#fff';x.strokeStyle='#000';x.lineWidth=6;x.strokeText(n,128,44);x.fillText(n,128,44);
+ const sp=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(c),depthTest:false}));sp.scale.set(2,.5,1);sp.position.y=2.3;g.add(sp);return g}
 
 /* ---- sterowanie ---- */
-addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;keys[e.key.toLowerCase()]=true;if(e.key===' ')e.preventDefault()});
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&mode==='studio'){undo();return}keys[e.key.toLowerCase()]=true;if(e.key===' ')e.preventDefault()});
 addEventListener('keyup',e=>{keys[e.key.toLowerCase()]=false});
 let pd=null;const cv=$('#cv');
 cv.onpointerdown=e=>{pd={x:e.clientX,y:e.clientY,m:0}};
@@ -111,22 +134,26 @@ cv.onpointerup=e=>{if(pd&&pd.m<6&&mode==='studio')click(e);pd=null};
 cv.onwheel=e=>{dist=Math.max(4,Math.min(50,dist+e.deltaY*.02))};
 
 /* ---- studio ---- */
-let sg=null,tool='add';
-function startStudio(g){stop();init3();sg=g;loadG(g||{blocks:[]});mode='studio';yaw=.8;pitch=.6;dist=18;tgt.set(0,0,0);grid.visible=true;show('stage');
- $('#hud').innerHTML=`<div class="bar"><button id="t1" class="on">Buduj</button><button id="t2" class="ghost">Usuń</button><input type="color" id="col" value="#e2231a"><input id="gn" placeholder="Nazwa gry" value="${esc(g?g.name:'')}"><button id="pub">Opublikuj</button><button id="ex" class="ghost">Wyjdź</button></div><div class="tip">Klik – stawiaj/usuwaj · przeciągnij – obrót · kółko – zoom · WASD – ruch</div>`;
+let sg=null,tool='add';const hist=[];
+function undo(){const h=hist.pop();if(!h)return;if(h[4]===null)del(h[0]);else put(h[1],h[2],h[3],h[4])}
+function startStudio(g){stop();init3();sg=g;loadG(g||{blocks:[]});hist.length=0;mode='studio';yaw=.8;pitch=.6;dist=18;tgt.set(0,0,0);grid.visible=true;show('stage');
+ $('#hud').innerHTML=`<div class="bar"><button id="t1" class="on">Buduj</button><button id="t2" class="ghost">Usuń</button><input type="color" id="col" value="#e2231a">${['#e2231a','#2a7de1','#2fb344','#f5c518','#ffffff','#333333','#8b5a2b'].map(c=>`<button class="ghost sw" data-c="${c}" style="background:${c};width:28px;height:28px;padding:0"></button>`).join('')}<button id="un" class="ghost">↶</button><button id="cl" class="ghost">Wyczyść</button><input id="gn" placeholder="Nazwa gry" value="${esc(g?g.name:'')}"><button id="pub">Opublikuj</button><button id="ex" class="ghost">Wyjdź</button></div><div class="tip">Klik – stawiaj/usuwaj · przeciągnij – obrót · kółko – zoom · WASD – ruch</div>`;
  tool='add';$('#t1').onclick=()=>{tool='add';$('#t1').className='on';$('#t2').className='ghost'};
  $('#t2').onclick=()=>{tool='del';$('#t2').className='on';$('#t1').className='ghost'};
  $('#ex').onclick=home;
- $('#pub').onclick=()=>{const name=$('#gn').value.trim()||'Bez nazwy',arr=ls.get('rb_games',[]);
+ $('#hud').onclick=e=>{const c=e.target.dataset.c;if(c)$('#col').value=c};
+ $('#un').onclick=undo;$('#cl').onclick=()=>{if(confirm('Wyczyścić mapę?')){hist.length=0;[...blocks.keys()].forEach(del)}};
+ $('#pub').onclick=async()=>{const name=$('#gn').value.trim()||'Bez nazwy',arr=ls.get('rb_games',[]);
+  if(CLOUD){const row={name,author_name:user,blocks:[...blocks.values()].map(b=>[b.x,b.y,b.z,b.c])},r=g&&g.uid?await SB.from('games').update(row).eq('id',g.id):await SB.from('games').insert(row);if(r.error)return alert('Błąd zapisu: '+r.error.message);home();return}
   const ng={id:g&&g.id!=='demo'?g.id:'g'+Date.now(),name,author:user,blocks:[...blocks.values()].map(b=>[b.x,b.y,b.z,b.c])};
   const i=arr.findIndex(x=>x.id===ng.id);if(i<0)arr.push(ng);else arr[i]=ng;ls.set('rb_games',arr);sg=ng;home()}}
 function click(e){const ray=new T.Raycaster();ray.setFromCamera(new T.Vector2(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1),cam);
  const h=ray.intersectObjects([ground,...bg.children])[0];if(!h)return;
  const p=h.point;
- if(tool==='del'||e.shiftKey){if(h.object!==ground)del(Math.floor(h.object.position.x)+','+Math.floor(h.object.position.y)+','+Math.floor(h.object.position.z));return}
+ if(tool==='del'||e.shiftKey){if(h.object!==ground){const o=h.object.position,x=Math.floor(o.x),y=Math.floor(o.y),z=Math.floor(o.z),k=x+','+y+','+z,b=blocks.get(k);if(b){hist.push([k,x,y,z,b.c]);del(k)}}return}
  const n=h.face.normal.clone().transformDirection(h.object.matrixWorld),
   x=Math.floor(p.x+n.x*.5),y=Math.floor(p.y+n.y*.5),z=Math.floor(p.z+n.z*.5);
- if(Math.abs(x)<30&&Math.abs(z)<30&&y>=0&&y<30)put(x,y,z,$('#col').value)}
+ if(Math.abs(x)<30&&Math.abs(z)<30&&y>=0&&y<30){const k=x+','+y+','+z,o=blocks.get(k);hist.push([k,x,y,z,o?o.c:null]);put(x,y,z,$('#col').value)}}
 
 /* ---- gra + serwery ---- */
 let me,ch=null,pid='',others={},vel=0,ground_=false,pos=new T.Vector3(.5,25,.5),face=0,sendT=0,srv='1';
@@ -135,12 +162,15 @@ const hit=(px,py,pz)=>{const r=.3;for(const a of[-r,r])for(const b of[-r,r])for(
 function startPlay(g,s){stop();init3();loadG(g);mode='play';srv=s;grid.visible=false;show('stage');
  pos.set(.5,25,.5);vel=0;me=avatar(user);scene.add(me);
  pid=Math.random().toString(36).slice(2);others={};
- try{ch=new BroadcastChannel('rb-'+g.id+'-'+s);ch.onmessage=e=>{const m=e.data;if(!m||m.id===pid)return;
-  if(m.bye){drop(m.id);return}
+ try{ch=mkch('rb-'+g.id+'-'+s,m=>{if(!m||m.id===pid)return;
+  if(m.bye){drop(m.id);return}if(m.chat){say(m.n,m.chat);return}
   let o=others[m.id];if(!o){o=others[m.id]={mesh:avatar(m.n),n:m.n};scene.add(o.mesh)}
-  o.t=performance.now();o.mesh.position.set(m.x,m.y,m.z);o.mesh.rotation.y=m.r}}catch(e){ch=null}
- $('#hud').innerHTML=`<div class="bar"><button id="ex" class="ghost">Wyjdź</button><span id="pl"></span></div><div class="tip">WASD – ruch · Spacja – skok · przeciągnij lub Q/E – kamera</div>`;
- $('#ex').onclick=home}
+  o.t=performance.now();o.mesh.position.set(m.x,m.y,m.z);o.mesh.rotation.y=m.r})}catch(e){ch=null}
+ $('#hud').innerHTML=`<div class="bar"><button id="ex" class="ghost">Wyjdź</button><span id="pl"></span></div><div class="chat"><div id="log"></div><input id="msg" placeholder="Czat (Enter)" maxlength="120"></div><div class="pad"><button data-k="q">⟲</button><button data-k="w">▲</button><button data-k="e">⟳</button><button data-k="a">◀</button><button data-k=" ">⤒</button><button data-k="d">▶</button><span></span><button data-k="s">▼</button></div><div class="tip">WASD – ruch · Shift – bieg · Spacja – skok · R – respawn · Q/E lub przeciągnięcie – kamera</div>`;
+ $('#ex').onclick=home;
+ $('#msg').onkeydown=e=>{if(e.key==='Enter'&&e.target.value.trim()){const t=e.target.value.trim();e.target.value='';say(user,t);if(ch)ch.postMessage({id:pid,chat:t,n:user})}};
+ document.querySelectorAll('.pad button').forEach(b=>{const k=b.dataset.k,on=v=>e=>{e.preventDefault();keys[k]=v};b.onpointerdown=on(true);b.onpointerup=b.onpointerleave=b.onpointercancel=on(false)})}
+function say(n,t){const l=$('#log');if(!l)return;const d=document.createElement('div');d.textContent=n+': '+t;l.appendChild(d);while(l.children.length>6)l.firstChild.remove();setTimeout(()=>d.remove(),15000)}
 function drop(id){const o=others[id];if(o){scene.remove(o.mesh);delete others[id]}}
 function stop(){if(ch){try{ch.postMessage({id:pid,bye:1});ch.close()}catch(e){}ch=null}
  Object.keys(others).forEach(drop);if(me){scene.remove(me);me=null}mode=null}
@@ -149,10 +179,10 @@ function stepPlay(dt){
  if(keys.q||keys.arrowleft)yaw+=1.8*dt;if(keys.e||keys.arrowright)yaw-=1.8*dt;
  const f=(keys.w||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),s=(keys.d?1:0)-(keys.a?1:0);
  const sn=Math.sin(yaw),cs=Math.cos(yaw);let dx=-sn*f+cs*s,dz=-cs*f-sn*s;const l=Math.hypot(dx,dz);
- if(l>0){dx=dx/l*5*dt;dz=dz/l*5*dt;face=Math.atan2(dx,dz);
+ if(l>0){const v=(keys.shift?8:5)*dt;dx=dx/l*v;dz=dz/l*v;face=Math.atan2(dx,dz);
   if(!hit(pos.x+dx,pos.y,pos.z))pos.x+=dx;if(!hit(pos.x,pos.y,pos.z+dz))pos.z+=dz;
   pos.x=Math.max(-29,Math.min(29,pos.x));pos.z=Math.max(-29,Math.min(29,pos.z))}
- if(keys[' ']&&ground_){vel=9;ground_=false}
+ if(keys.r){pos.set(.5,25,.5);vel=0}if(keys[' ']&&ground_){vel=9;ground_=false}
  vel-=25*dt;const ny=pos.y+vel*dt;
  if(vel<=0){const r=.28;let land=false;for(const a of[-r,r])for(const b of[-r,r])if(solid(pos.x+a,ny,pos.z+b))land=true;
   if(land){pos.y=Math.floor(ny)+1;vel=0;ground_=true}else{pos.y=ny;ground_=false}}
@@ -161,7 +191,7 @@ function stepPlay(dt){
  me.position.copy(pos);me.rotation.y=face;
  cam.position.set(pos.x+sn*Math.cos(pitch)*7,pos.y+1.5+Math.sin(pitch)*7,pos.z+cs*Math.cos(pitch)*7);cam.lookAt(pos.x,pos.y+1.2,pos.z);
  const now=performance.now();sendT+=dt;
- if(sendT>.1&&ch){sendT=0;ch.postMessage({id:pid,n:user,x:pos.x,y:pos.y,z:pos.z,r:face})}
+ if(sendT>.125&&ch){sendT=0;ch.postMessage({id:pid,n:user,x:pos.x,y:pos.y,z:pos.z,r:face})}
  for(const id in others)if(now-others[id].t>2000)drop(id);
  const pl=$('#pl');if(pl)pl.textContent='Serwer '+srv+' · online: '+[user,...Object.values(others).map(o=>o.n)].join(', ')}
 
@@ -176,6 +206,7 @@ function loop(){requestAnimationFrame(loop);const n=performance.now(),dt=Math.mi
  if(mode)R.render(scene,cam)}
 
 /* ---- start ---- */
-const sess=ls.get('rb_session','');if(sess){user=sess;home()}else show('auth');
+(async()=>{if(CLOUD){const{data}=await SB.auth.getSession();if(data.session){user=data.session.user.user_metadata.nick;home()}else show('auth');return}
+ const sess=ls.get('rb_session','');if(sess){user=sess;home()}else show('auth')})();
 </script>
 </body></html>
